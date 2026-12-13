@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <th:block th:include="include :: header('人脸签到')" />
+</head>
+<body class="gray-bg">
+<main class="wrapper wrapper-content">
+    <div class="row">
+        <div class="col-md-7">
+            <div class="ibox">
+                <div class="ibox-title"><h1 class="h3">人脸签到</h1></div>
+                <div class="ibox-content">
+                    <p>点击开始后，请单独正对摄像头。系统会将画面提交给考勤服务，签到成功后自动关闭摄像头。</p>
+                    <video id="faceVideo" class="img-responsive" style="width: 100%; background: #222; aspect-ratio: 4 / 3;" autoplay playsinline muted aria-label="摄像头预览"></video>
+                    <p class="m-t-sm text-muted" id="cameraStatus" role="status">摄像头已关闭</p>
+                    <div class="form-group">
+                        <label for="interval">识别频率</label>
+                        <select id="interval" class="form-control">
+                            <option value="0">仅识别一次</option>
+                            <option value="1">每次完成后等待 1 秒</option>
+                            <option value="2" selected>每次完成后等待 2 秒</option>
+                            <option value="5">每次完成后等待 5 秒</option>
+                        </select>
+                    </div>
+                    <button id="startCamera" type="button" class="btn btn-primary">开始签到</button>
+                    <button id="stopCamera" type="button" class="btn btn-default" disabled>停止签到</button>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-5">
+            <div class="ibox">
+                <div class="ibox-title"><h2 class="h4">签到结果</h2></div>
+                <div class="ibox-content" role="status" aria-live="polite">
+                    <p id="result">等待开始签到。</p>
+                    <p id="faceDetails" class="text-muted"></p>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>
+<th:block th:include="include :: footer" />
+<script th:src="@{/ruoyi/js/face-attendance.js}"></script>
+<script>
+    (function () {
+        const result = document.getElementById('result');
+        const details = document.getElementById('faceDetails');
+        const interval = document.getElementById('interval');
+        const outcomes = {
+            no_face: '未检测到人脸，请面向摄像头。',
+            multiple_faces: '画面中有多张人脸，请每次一人签到。',
+            unknown: '未匹配到人脸，请确认已录入，并调整光线或位置。',
+            unregistered: '该人脸未关联有效的系统账号，请联系管理员。',
+            recorded: '签到成功。',
+            already_recorded: '近期已有签到记录，无需重复签到。'
+        };
+        let timer;
+        const camera = faceAttendance.camera(recognize, function () {
+            clearTimeout(timer);
+            interval.disabled = false;
+            if (result.textContent === '正在识别…' || result.textContent === '等待摄像头就绪。') {
+                result.textContent = '识别已停止。';
+            }
+        });
+
+        async function recognize(signal) {
+            interval.disabled = true;
+            result.textContent = '正在识别…';
+            details.textContent = '';
+            try {
+                const image = await faceAttendance.capture();
+                if (signal.aborted) return;
+                const data = await faceAttendance.submit('recognize', image, signal);
+                if (signal.aborted) return;
+                const status = data.attendanceStatus;
+                if (!Object.prototype.hasOwnProperty.call(outcomes, status)) {
+                    throw new Error('签到服务返回了无法识别的结果。');
+                }
+                result.textContent = outcomes[status];
+                if (status === 'recorded' || status === 'already_recorded') {
+                    const face = Array.isArray(data.faces) && data.faces[0];
+                    if (face && face.matched === true && face.name) {
+                        details.textContent = '识别账号：' + face.name;
+                    }
+                }
+                const seconds = Number(interval.value);
+                if (!seconds || status === 'recorded' || status === 'already_recorded' || status === 'unregistered') {
+                    camera.stop();
+                } else {
+                    timer = setTimeout(function () { recognize(signal); }, seconds * 1000);
+                }
+            } catch (error) {
+                if (!signal.aborted) {
+                    result.textContent = error.message;
+                    camera.stop();
+                }
+            }
+        }
+
+        document.getElementById('startCamera').addEventListener('click', function () {
+            result.textContent = '等待摄像头就绪。';
+            details.textContent = '';
+            camera.start();
+        });
+        document.getElementById('stopCamera').addEventListener('click', function () {
+            result.textContent = '已停止识别。';
+            details.textContent = '';
+        });
+    }());
+</script>
+</body>
+</html>

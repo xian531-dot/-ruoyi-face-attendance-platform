@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <th:block th:include="include :: header('录入人脸')" />
+</head>
+<body class="gray-bg">
+<main class="wrapper wrapper-content">
+    <div class="ibox">
+        <div class="ibox-title"><h1 class="h3">录入人脸</h1></div>
+        <div class="ibox-content">
+            <p>请先确认本人同意录入。拍照后可以检查或重拍，点击「提交样本」后才会上传。</p>
+            <form id="enrollForm">
+                <div class="form-group">
+                    <label for="personId">若依登录账号</label>
+                    <input id="personId" class="form-control" maxlength="30" autocomplete="off" required aria-describedby="accountHelp">
+                    <p id="accountHelp" class="help-block">填写要关联的现有用户登录名。</p>
+                </div>
+                <div class="row">
+                    <div class="col-sm-6">
+                        <h2 class="h4">摄像头预览</h2>
+                        <video id="faceVideo" class="img-responsive" style="width: 100%; background: #222; aspect-ratio: 4 / 3;" autoplay playsinline muted aria-label="摄像头预览"></video>
+                        <p id="cameraStatus" class="m-t-sm text-muted" role="status">摄像头已关闭</p>
+                        <button type="button" id="startCamera" class="btn btn-default">开启摄像头</button>
+                        <button type="button" id="capture" class="btn btn-primary" disabled>拍照</button>
+                        <button type="button" id="stopCamera" class="btn btn-default" disabled>关闭并清除照片</button>
+                    </div>
+                    <div class="col-sm-6">
+                        <h2 class="h4">待提交样本</h2>
+                        <img id="preview" style="max-height: 320px; max-width: 100%;" alt="本次拍摄的人脸样本" hidden>
+                        <p id="previewStatus" class="text-muted">尚未拍照。</p>
+                        <button type="button" id="discard" class="btn btn-default" disabled>丢弃照片</button>
+                    </div>
+                </div>
+                <div class="m-t-md">
+                    <button type="submit" id="submitSample" class="btn btn-success" disabled>提交样本</button>
+                    <p id="enrollStatus" class="m-t-sm" role="status" aria-live="polite"></p>
+                </div>
+            </form>
+        </div>
+    </div>
+</main>
+<th:block th:include="include :: footer" />
+<script th:src="@{/ruoyi/js/face-attendance.js}"></script>
+<script>
+    (function () {
+        const person = document.getElementById('personId');
+        const preview = document.getElementById('preview');
+        const previewStatus = document.getElementById('previewStatus');
+        const status = document.getElementById('enrollStatus');
+        const capture = document.getElementById('capture');
+        const discard = document.getElementById('discard');
+        const submit = document.getElementById('submitSample');
+        let session;
+        let busy = false;
+        let sample = null;
+        let previewUrl = null;
+
+        function updateControls() {
+            capture.disabled = !session || busy || !person.value.trim();
+            discard.disabled = !sample || busy;
+            submit.disabled = !sample || !person.value.trim() || busy;
+            person.disabled = busy;
+        }
+
+        function clearSample() {
+            if (previewUrl) URL.revokeObjectURL(previewUrl);
+            previewUrl = null;
+            sample = null;
+            preview.removeAttribute('src');
+            preview.hidden = true;
+            previewStatus.textContent = '尚未拍照。';
+            updateControls();
+        }
+
+        const camera = faceAttendance.camera(function (signal) {
+            session = signal;
+            status.textContent = '';
+            updateControls();
+        }, function () {
+            session = null;
+            if (busy && status.textContent === '正在提交样本…') {
+                status.textContent = '已停止等待提交结果，请核实录入情况。';
+            }
+            busy = false;
+            clearSample();
+        });
+        document.getElementById('startCamera').addEventListener('click', camera.start);
+        person.addEventListener('input', function () {
+            if (sample) {
+                clearSample();
+                status.textContent = '账号已更改，请重新拍照。';
+            }
+            updateControls();
+        });
+        discard.addEventListener('click', function () {
+            clearSample();
+            status.textContent = '已丢弃照片。';
+        });
+        capture.addEventListener('click', async function () {
+            if (!session || busy || !person.value.trim()) return;
+            const signal = session;
+            busy = true;
+            clearSample();
+            status.textContent = '';
+            try {
+                const image = await faceAttendance.capture();
+                if (signal.aborted) return;
+                sample = image;
+                previewUrl = URL.createObjectURL(sample);
+                preview.src = previewUrl;
+                preview.hidden = false;
+                previewStatus.textContent = '已拍照，可重新拍照覆盖。';
+            } catch (error) {
+                if (!signal.aborted) status.textContent = error.message;
+            } finally {
+                if (!signal.aborted) {
+                    busy = false;
+                    updateControls();
+                }
+            }
+        });
+        document.getElementById('enrollForm').addEventListener('submit', async function (event) {
+            event.preventDefault();
+            const account = person.value.trim();
+            if (!session || busy || !sample || !account) return;
+            const signal = session;
+            busy = true;
+            updateControls();
+            status.textContent = '正在提交样本…';
+            try {
+                const data = await faceAttendance.submit('enroll', sample, signal, account);
+                if (signal.aborted) return;
+                if (!Number.isInteger(data.savedCount) || data.savedCount < 1) {
+                    throw new Error('服务未确认保存样本，请核对后重试。');
+                }
+                status.textContent = '账号 ' + account + ' 成功录入 ' + data.savedCount + ' 张样本。';
+                camera.stop();
+            } catch (error) {
+                if (!signal.aborted) status.textContent = error.message;
+            } finally {
+                if (!signal.aborted) {
+                    busy = false;
+                    updateControls();
+                }
+            }
+        });
+    }());
+</script>
+</body>
+</html>
